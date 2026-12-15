@@ -4,6 +4,14 @@
     <!-- Lets host discovery (NSD) receive multicast packets on Wi-Fi. Granted automatically. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
+    <!-- Video calls. CAMERA and RECORD_AUDIO are asked for at runtime (a popup). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- required="false": the app still installs on devices without these. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+
     <application
       android:name=".MainApplication"
       android:label="@string/app_name"

@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppButton } from '../../components';
+import { AppButton, VideoView } from '../../components';
 import { useSession } from '../../context/SessionContext';
 import { useBlockHardwareBack } from '../../hooks/useBlockHardwareBack';
 import { useCallTimer } from '../../hooks/useCallTimer';
@@ -9,10 +9,10 @@ import { colors } from '../../theme';
 
 /**
  * Remote video fills the screen, local preview sits in the corner.
- * The grey boxes are placeholders until the native video view is added.
+ * The local preview is the real camera; the remote box is a placeholder until Stage 5.
  */
 export function CallScreen() {
-  const { state, actions } = useSession();
+  const { state, actions, usesRealCamera } = useSession();
   const { media, callStatus } = state;
   const isActive = callStatus === 'active';
   const timer = useCallTimer(isActive);
@@ -29,9 +29,18 @@ export function CallScreen() {
         <Text style={styles.status}>{isActive ? timer : 'Connecting...'}</Text>
 
         <View style={styles.localVideo}>
-          <Text style={styles.videoText}>
-            {media.cameraEnabled ? 'You' : 'Camera off'}
-          </Text>
+          {media.cameraEnabled && usesRealCamera ? (
+            <VideoView
+              stream="local"
+              mirror={media.usingFrontCamera}
+              overlay
+              style={StyleSheet.absoluteFill}
+            />
+          ) : (
+            <Text style={styles.videoText}>
+              {media.cameraEnabled ? 'You' : 'Camera off'}
+            </Text>
+          )}
         </View>
       </View>
 
@@ -84,6 +93,7 @@ const styles = StyleSheet.create({
     height: 140,
     backgroundColor: '#555555',
     borderRadius: 6,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },

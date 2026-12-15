@@ -8,6 +8,20 @@ import React, {
   useReducer,
 } from 'react';
 import { linkLocalService, LinkLocalEventName } from '../services/linkLocal';
+import {
+  requestCallPermissions,
+  showPermissionHelp,
+} from '../utils/permissions';
+
+/** Asks for camera + mic if needed; explains what to do if refused. */
+async function hasCallPermissions(): Promise<boolean> {
+  if (!linkLocalService.usesRealCamera) {
+    return true; // the simulation uses no real camera
+  }
+  const result = await requestCallPermissions();
+  showPermissionHelp(result);
+  return result === 'granted';
+}
 import type {
   AppMode,
   DiscoveredHost,
@@ -61,6 +75,7 @@ interface SessionContextValue {
   state: SessionState;
   actions: SessionActions;
   isDemoMode: boolean;
+  usesRealCamera: boolean;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -137,8 +152,19 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }),
       disconnect: () => run(() => linkLocalService.disconnect()),
 
-      startVideoCall: () => run(() => linkLocalService.startVideoCall()),
-      acceptCall: () => run(() => linkLocalService.acceptCall()),
+      // Both need the camera and mic, so ask for permission first.
+      startVideoCall: () =>
+        run(async () => {
+          if (await hasCallPermissions()) {
+            await linkLocalService.startVideoCall();
+          }
+        }),
+      acceptCall: () =>
+        run(async () => {
+          if (await hasCallPermissions()) {
+            await linkLocalService.acceptCall();
+          }
+        }),
       rejectCall: () => run(() => linkLocalService.rejectCall()),
       endCall: () => run(() => linkLocalService.endCall()),
       toggleMicrophone: () => run(() => linkLocalService.toggleMicrophone()),
@@ -149,7 +175,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
   );
 
   const value = useMemo(
-    () => ({ state, actions, isDemoMode: linkLocalService.isMock }),
+    () => ({
+      state,
+      actions,
+      isDemoMode: linkLocalService.isMock,
+      usesRealCamera: linkLocalService.usesRealCamera,
+    }),
     [state, actions],
   );
 

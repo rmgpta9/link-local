@@ -1,6 +1,9 @@
 package com.linklocal.app.bridge
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -12,6 +15,7 @@ import com.linklocal.app.network.NetworkUtils
 import com.linklocal.app.signaling.RoomId
 import com.linklocal.app.signaling.SignalingClient
 import com.linklocal.app.signaling.SignalingServer
+import com.linklocal.app.webrtc.WebRtcManager
 import org.json.JSONObject
 
 /**
@@ -28,6 +32,7 @@ import org.json.JSONObject
  *   hostLost                 { id }                                                 client only
  *   discoveryStatusChanged   { status: "error", error }                             client only
  *   error                    { code, message }
+ *   mediaStateChanged        { microphoneEnabled, cameraEnabled, usingFrontCamera }
  */
 class LinkLocalModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -37,6 +42,7 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
   private val server = SignalingServer(deviceName, ServerEvents())
   private val client = SignalingClient(deviceName, ClientEvents())
   private val nsd = NsdHelper(reactContext, DiscoveryEvents())
+  private val webRtc = WebRtcManager.getInstance(reactContext)
 
   override fun getName(): String = NAME
 
@@ -118,6 +124,73 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
     promise.resolve(null)
   }
 
+  // ---------------------------------------------------------------- Camera and microphone
+
+  /** Opens the camera and mic (needs both permissions). Resolves with the media state. */
+  @ReactMethod
+  fun startLocalMedia(promise: Promise) {
+    if (!hasPermission(Manifest.permission.CAMERA) ||
+        !hasPermission(Manifest.permission.RECORD_AUDIO)) {
+      promise.reject("E_PERMISSION", "Camera and microphone permission are needed for video calls.")
+      return
+    }
+    try {
+      webRtc.startLocalMedia()
+      emitMediaState()
+      promise.resolve(mediaStateMap())
+    } catch (e: Exception) {
+      webRtc.stopLocalMedia()
+      promise.reject("E_MEDIA", "Could not start the camera: ${e.message}", e)
+    }
+  }
+
+  @ReactMethod
+  fun stopLocalMedia(promise: Promise) {
+    webRtc.stopLocalMedia()
+    promise.resolve(null)
+  }
+
+  @ReactMethod
+  fun toggleCamera(promise: Promise) {
+    webRtc.setCameraEnabled(!webRtc.mediaState.cameraEnabled)
+    emitMediaState()
+    promise.resolve(mediaStateMap())
+  }
+
+  @ReactMethod
+  fun toggleMicrophone(promise: Promise) {
+    webRtc.setMicrophoneEnabled(!webRtc.mediaState.microphoneEnabled)
+    emitMediaState()
+    promise.resolve(mediaStateMap())
+  }
+
+  @ReactMethod
+  fun switchCamera(promise: Promise) {
+    if (!webRtc.isMediaStarted) {
+      promise.resolve(mediaStateMap())
+      return
+    }
+    webRtc.switchCamera {
+      emitMediaState()
+      promise.resolve(mediaStateMap())
+    }
+  }
+
+  private fun hasPermission(permission: String): Boolean =
+      ContextCompat.checkSelfPermission(reactApplicationContext, permission) ==
+          PackageManager.PERMISSION_GRANTED
+
+  private fun mediaStateMap(): WritableMap {
+    val state = webRtc.mediaState
+    return Arguments.createMap().apply {
+      putBoolean("microphoneEnabled", state.microphoneEnabled)
+      putBoolean("cameraEnabled", state.cameraEnabled)
+      putBoolean("usingFrontCamera", state.usingFrontCamera)
+    }
+  }
+
+  private fun emitMediaState() = emit("mediaStateChanged", mediaStateMap())
+
   // ---------------------------------------------------------------- Both
 
   /** Host: removes the connected client. Client: leaves the host's room. */
@@ -130,6 +203,7 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
 
   /** Called when the app is closing or reloading: release the port and sockets. */
   override fun invalidate() {
+    webRtc.stopLocalMedia()
     nsd.release()
     client.disconnect(notify = false)
     server.stop()

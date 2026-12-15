@@ -8,12 +8,14 @@ import type { LinkLocalEvents } from './types';
  * Uses the Kotlin module for what is built so far, and the simulation for the rest.
  *
  *   Real (Kotlin):  hosting, host discovery (NSD), join requests, accept/reject,
- *                   connect, disconnect, reconnect
- *   Simulated:      video calls (Stages 4–5)
+ *                   connect, disconnect, reconnect, camera + microphone
+ *   Simulated:      the call itself between the two phones (Stage 5)
  *
  * As each stage lands, more methods move here from the mock.
  */
 export class NativeLinkLocalService extends MockLinkLocalService {
+  readonly usesRealCamera = true;
+
   constructor(private readonly native: LinkLocalNativeModule) {
     super();
     // Forward Kotlin events to the app. Subscribed once, for the app's lifetime
@@ -23,6 +25,23 @@ export class NativeLinkLocalService extends MockLinkLocalService {
         this.emitter.emit(name, payload as LinkLocalEvents[typeof name]),
       );
     });
+
+    // Whenever a call is over (ended, rejected, or the connection dropped),
+    // release the camera and microphone. One rule, so no path can leak them.
+    this.emitter.on('callStatusChanged', ({ status }) => {
+      if (status === 'idle' || status === 'ended') {
+        this.releaseMedia();
+      }
+    });
+    this.emitter.on('connectionStatusChanged', ({ status }) => {
+      if (status === 'disconnected' || status === 'failed') {
+        this.releaseMedia();
+      }
+    });
+  }
+
+  private releaseMedia(): void {
+    this.native.stopLocalMedia().catch(() => undefined);
   }
 
   // ---------- Host ----------
@@ -80,5 +99,31 @@ export class NativeLinkLocalService extends MockLinkLocalService {
   async disconnect(): Promise<void> {
     this.emitter.emit('callStatusChanged', { status: 'idle' });
     await this.native.disconnect();
+  }
+
+  // ---------- Calling ----------
+  // The camera and mic are real (Stage 4). Ringing and the connection to the
+  // other phone are still simulated by the parent class until Stage 5.
+
+  async startVideoCall(): Promise<void> {
+    await this.native.startLocalMedia();
+    await super.startVideoCall();
+  }
+
+  async acceptCall(): Promise<void> {
+    await this.native.startLocalMedia();
+    await super.acceptCall();
+  }
+
+  async toggleCamera(): Promise<void> {
+    await this.native.toggleCamera(); // Kotlin emits mediaStateChanged
+  }
+
+  async toggleMicrophone(): Promise<void> {
+    await this.native.toggleMicrophone();
+  }
+
+  async switchCamera(): Promise<void> {
+    await this.native.switchCamera();
   }
 }

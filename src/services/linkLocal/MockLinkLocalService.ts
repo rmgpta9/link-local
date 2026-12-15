@@ -27,6 +27,7 @@ const DEFAULT_PORT = 8888;
 
 export class MockLinkLocalService implements LinkLocalService {
   readonly isMock = true;
+  readonly usesRealCamera: boolean = false;
 
   // protected: NativeLinkLocalService extends this class and emits on the same emitter.
   protected emitter = new TypedEmitter<LinkLocalEvents>();

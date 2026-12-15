@@ -5,6 +5,8 @@ import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
+import com.facebook.react.uimanager.ViewManager
+import com.linklocal.app.video.VideoViewManager
 
 /**
  * Tells React Native which native modules this app provides.
@@ -12,6 +14,11 @@ import com.facebook.react.module.model.ReactModuleInfoProvider
  * the first time JavaScript uses it (lazy loading).
  */
 class LinkLocalPackage : BaseReactPackage() {
+
+  /** Native UI components: the video view. */
+  override fun createViewManagers(
+      reactContext: ReactApplicationContext
+  ): List<ViewManager<in Nothing, in Nothing>> = listOf(VideoViewManager())
 
   /** Called by React Native with a module name; we return our module when the name matches. */
   override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =

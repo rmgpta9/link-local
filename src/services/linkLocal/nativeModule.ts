@@ -1,5 +1,5 @@
 import { NativeModules } from 'react-native';
-import type { HostInfo } from '../../types/session';
+import type { HostInfo, MediaState } from '../../types/session';
 
 /**
  * Typed access to the Kotlin module (android/.../bridge/LinkLocalModule.kt).
@@ -25,6 +25,13 @@ export interface LinkLocalNativeModule {
   stopDiscovery(): Promise<void>;
   connectToHost(ipAddress: string, port: number, roomId: string): Promise<void>;
 
+  // Camera and microphone
+  startLocalMedia(): Promise<MediaState>;
+  stopLocalMedia(): Promise<void>;
+  toggleCamera(): Promise<MediaState>;
+  toggleMicrophone(): Promise<MediaState>;
+  switchCamera(): Promise<MediaState>;
+
   // Both
   disconnect(): Promise<void>;
 }
@@ -37,6 +44,7 @@ export const NATIVE_EVENTS = [
   'hostLost',
   'discoveryStatusChanged',
   'error',
+  'mediaStateChanged',
 ] as const;
 
 /** undefined when the native module isn't available (e.g. in Jest tests). */

@@ -10,7 +10,9 @@ export function DemoModeBanner() {
     return null;
   }
   return (
-    <Text style={styles.text}>Demo mode: video calls are still simulated.</Text>
+    <Text style={styles.text}>
+      Demo mode: the call to the other phone is still simulated.
+    </Text>
   );
 }
 

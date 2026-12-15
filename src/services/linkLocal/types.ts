@@ -40,6 +40,8 @@ export type LinkLocalEventName = keyof LinkLocalEvents;
 export interface LinkLocalService {
   /** True for the in-JS simulation; the UI shows a "Demo mode" banner. */
   readonly isMock: boolean;
+  /** True when calls use the phone's real camera and microphone. */
+  readonly usesRealCamera: boolean;
 
   // Host mode
   startLocalServer(): Promise<HostInfo>;
