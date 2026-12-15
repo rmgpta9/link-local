@@ -20,6 +20,22 @@ test('accepting a request clears it and marks the peer connected', () => {
   expect(state.peer).toEqual(peer);
 });
 
+test('reconnecting shows a message that clears once connected again', () => {
+  let state = sessionReducer(initialSessionState, {
+    type: 'connectionStatusChanged',
+    payload: {
+      status: 'reconnecting',
+      reason: 'Reconnecting (attempt 1 of 5)...',
+    },
+  });
+  expect(state.notice).toBe('Reconnecting (attempt 1 of 5)...');
+  state = sessionReducer(state, {
+    type: 'connectionStatusChanged',
+    payload: { status: 'connected', peer },
+  });
+  expect(state.notice).toBeNull();
+});
+
 test('a dropped connection also ends any call', () => {
   let state = sessionReducer(initialSessionState, {
     type: 'callStatusChanged',

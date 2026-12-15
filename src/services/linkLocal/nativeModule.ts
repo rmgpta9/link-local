@@ -1,4 +1,5 @@
 import { NativeModules } from 'react-native';
+import type { HostInfo } from '../../types/session';
 
 /**
  * Typed access to the Kotlin module (android/.../bridge/LinkLocalModule.kt).
@@ -10,9 +11,27 @@ export interface NativeDeviceInfo {
   ipAddress: string | null;
 }
 
-interface LinkLocalNativeModule {
+export interface LinkLocalNativeModule {
   getDeviceInfo(): Promise<NativeDeviceInfo>;
+
+  // Host
+  startLocalServer(): Promise<HostInfo>;
+  stopLocalServer(): Promise<void>;
+  acceptConnection(peerId: string): Promise<void>;
+  rejectConnection(peerId: string): Promise<void>;
+
+  // Client
+  connectToHost(ipAddress: string, port: number, roomId: string): Promise<void>;
+
+  // Both
+  disconnect(): Promise<void>;
 }
+
+/** Events the Kotlin module sends (see LinkLocalModule.kt). */
+export const NATIVE_EVENTS = [
+  'connectionRequest',
+  'connectionStatusChanged',
+] as const;
 
 /** undefined when the native module isn't available (e.g. in Jest tests). */
 export const LinkLocalNative: LinkLocalNativeModule | undefined =

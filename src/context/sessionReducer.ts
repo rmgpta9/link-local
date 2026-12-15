@@ -103,7 +103,8 @@ export function sessionReducer(
       };
 
     case 'connectionRequest':
-      return { ...state, pendingRequest: action.payload.peer };
+      // A new request makes any older message ("Request rejected") irrelevant.
+      return { ...state, pendingRequest: action.payload.peer, notice: null };
 
     case 'connectionStatusChanged': {
       const { status, peer, reason } = action.payload;
@@ -115,7 +116,9 @@ export function sessionReducer(
         pendingRequest:
           status === 'connected' || disconnected ? null : state.pendingRequest,
         callStatus: disconnected ? 'idle' : state.callStatus,
-        notice: reason ?? state.notice,
+        // Once connected, clear old messages such as "Reconnecting...".
+        notice:
+          status === 'connected' ? reason ?? null : reason ?? state.notice,
       };
     }
 

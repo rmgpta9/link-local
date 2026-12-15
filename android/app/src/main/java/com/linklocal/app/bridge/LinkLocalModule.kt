@@ -6,37 +6,167 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.WritableMap
 import com.linklocal.app.network.NetworkUtils
+import com.linklocal.app.signaling.RoomId
+import com.linklocal.app.signaling.SignalingClient
+import com.linklocal.app.signaling.SignalingServer
+import org.json.JSONObject
 
 /**
  * The bridge between JavaScript and Kotlin.
  *
- * JavaScript reaches this class as `NativeModules.LinkLocal` (the name comes from [getName]).
- * Every function marked with @ReactMethod can be called from JavaScript.
- * A function that returns data takes a [Promise] as its last parameter:
- * call promise.resolve(...) for success or promise.reject(...) for an error,
- * and JavaScript receives it as an awaited result or a thrown error.
+ * JS → Kotlin: functions marked @ReactMethod. Each takes a [Promise] as its last
+ *   parameter; resolve() = success, reject() = an error thrown in JS.
+ * Kotlin → JS: events sent with [emit]. JS listens with DeviceEventEmitter.addListener(name).
+ *
+ * Events sent (names and payloads match src/services/linkLocal/types.ts):
+ *   connectionRequest        { peer: { peerId, deviceName } }              host only
+ *   connectionStatusChanged  { status, peer?: { peerId, deviceName }, reason? }
  */
 class LinkLocalModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
+  private val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}"
+
+  private val server = SignalingServer(deviceName, ServerEvents())
+  private val client = SignalingClient(deviceName, ClientEvents())
+
   override fun getName(): String = NAME
+
+  // ---------------------------------------------------------------- Info
 
   /** JS: `await LinkLocal.getDeviceInfo()` → { deviceName, ipAddress } */
   @ReactMethod
   fun getDeviceInfo(promise: Promise) {
+    val info = Arguments.createMap()
+    info.putString("deviceName", deviceName)
+    info.putString("ipAddress", NetworkUtils.getLocalIpAddress())
+    promise.resolve(info)
+  }
+
+  // ---------------------------------------------------------------- Host
+
+  /** Opens the TCP server. Resolves with { deviceName, ipAddress, port, roomId }. */
+  @ReactMethod
+  fun startLocalServer(promise: Promise) {
+    val ip = NetworkUtils.getLocalIpAddress()
+    if (ip == null) {
+      promise.reject("E_NO_NETWORK", "Connect to Wi-Fi or turn on a hotspot, then try again.")
+      return
+    }
+    val roomId = RoomId.generate()
     try {
-      // Arguments.createMap() builds an object that arrives in JS as a plain JS object.
-      val info = Arguments.createMap()
-      info.putString("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}")
-      info.putString("ipAddress", NetworkUtils.getLocalIpAddress()) // null if no Wi-Fi/hotspot
-      promise.resolve(info)
+      server.start(PORT, roomId)
     } catch (e: Exception) {
-      promise.reject("E_DEVICE_INFO", "Could not read device info: ${e.message}", e)
+      promise.reject("E_SERVER_START", "Could not start the server on port $PORT: ${e.message}", e)
+      return
+    }
+    val info = Arguments.createMap()
+    info.putString("deviceName", deviceName)
+    info.putString("ipAddress", ip)
+    info.putInt("port", PORT)
+    info.putString("roomId", roomId)
+    promise.resolve(info)
+  }
+
+  @ReactMethod
+  fun stopLocalServer(promise: Promise) {
+    server.stop()
+    promise.resolve(null)
+  }
+
+  @ReactMethod
+  fun acceptConnection(peerId: String, promise: Promise) {
+    server.accept(peerId)
+    promise.resolve(null)
+  }
+
+  @ReactMethod
+  fun rejectConnection(peerId: String, promise: Promise) {
+    server.reject(peerId)
+    promise.resolve(null)
+  }
+
+  // ---------------------------------------------------------------- Client
+
+  /** Starts connecting; progress arrives as connectionStatusChanged events. */
+  @ReactMethod
+  fun connectToHost(ipAddress: String, port: Int, roomId: String, promise: Promise) {
+    client.connect(ipAddress, port, roomId)
+    promise.resolve(null)
+  }
+
+  // ---------------------------------------------------------------- Both
+
+  /** Host: removes the connected client. Client: leaves the host's room. */
+  @ReactMethod
+  fun disconnect(promise: Promise) {
+    client.disconnect()
+    server.disconnectPeer()
+    promise.resolve(null)
+  }
+
+  /** Called when the app is closing or reloading: release the port and sockets. */
+  override fun invalidate() {
+    client.disconnect(notify = false)
+    server.stop()
+    super.invalidate()
+  }
+
+  // ---------------------------------------------------------------- Events to JS
+
+  private fun emit(eventName: String, payload: WritableMap) {
+    reactApplicationContext.emitDeviceEvent(eventName, payload)
+  }
+
+  private fun peerMap(peerId: String, name: String): WritableMap =
+      Arguments.createMap().apply {
+        putString("peerId", peerId)
+        putString("deviceName", name)
+      }
+
+  private fun emitStatus(status: String, peer: WritableMap? = null, reason: String? = null) {
+    val payload = Arguments.createMap()
+    payload.putString("status", status)
+    if (peer != null) payload.putMap("peer", peer)
+    if (reason != null) payload.putString("reason", reason)
+    emit("connectionStatusChanged", payload)
+  }
+
+  /** What the host's server reports, turned into events for JS. */
+  private inner class ServerEvents : SignalingServer.Listener {
+    override fun onJoinRequest(peerId: String, deviceName: String) {
+      emit("connectionRequest", Arguments.createMap().apply { putMap("peer", peerMap(peerId, deviceName)) })
+    }
+
+    override fun onPeerConnected(peerId: String, deviceName: String) {
+      emitStatus("connected", peerMap(peerId, deviceName))
+    }
+
+    override fun onPeerDisconnected(reason: String) {
+      emitStatus("disconnected", reason = reason)
+    }
+
+    override fun onMessage(message: JSONObject) {
+      // Call messages are handled in Stage 5.
+    }
+  }
+
+  /** What the client reports, turned into events for JS. */
+  private inner class ClientEvents : SignalingClient.Listener {
+    override fun onStatus(status: String, hostName: String?, reason: String?) {
+      val peer = hostName?.let { peerMap(it, it) }
+      emitStatus(status, peer, reason)
+    }
+
+    override fun onMessage(message: JSONObject) {
+      // Call messages are handled in Stage 5.
     }
   }
 
   companion object {
     const val NAME = "LinkLocal"
+    const val PORT = 8888
   }
 }

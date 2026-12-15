@@ -1,11 +1,15 @@
 import { MockLinkLocalService } from './MockLinkLocalService';
+import { NativeLinkLocalService } from './NativeLinkLocalService';
+import { LinkLocalNative } from './nativeModule';
 import type { LinkLocalService } from './types';
 
 /**
- * Single instance used by the whole app. When the Kotlin module is added,
- * this is the only place that switches from the mock to the native service.
+ * Single instance used by the whole app: the Kotlin-backed service on a device,
+ * the pure simulation where the native module doesn't exist (Jest tests).
  */
-export const linkLocalService: LinkLocalService = new MockLinkLocalService();
+export const linkLocalService: LinkLocalService = LinkLocalNative
+  ? new NativeLinkLocalService(LinkLocalNative)
+  : new MockLinkLocalService();
 
 export type {
   LinkLocalService,

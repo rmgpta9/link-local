@@ -6,7 +6,6 @@ import type {
 } from '../../types/session';
 import { TypedEmitter } from '../../utils/TypedEmitter';
 import { generateRoomId } from '../../utils/roomId';
-import { LinkLocalNative } from './nativeModule';
 import type {
   LinkLocalEventName,
   LinkLocalEvents,
@@ -29,7 +28,8 @@ const DEFAULT_PORT = 8888;
 export class MockLinkLocalService implements LinkLocalService {
   readonly isMock = true;
 
-  private emitter = new TypedEmitter<LinkLocalEvents>();
+  // protected: NativeLinkLocalService extends this class and emits on the same emitter.
+  protected emitter = new TypedEmitter<LinkLocalEvents>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private media: MediaState = {
     microphoneEnabled: true,
@@ -49,18 +49,9 @@ export class MockLinkLocalService implements LinkLocalService {
   async startLocalServer(): Promise<HostInfo> {
     this.emitter.emit('hostStatusChanged', { status: 'starting' });
     await this.wait(600);
-
-    // Real device name and IP from Kotlin (Stage 1); the rest is still simulated.
-    const device = await LinkLocalNative?.getDeviceInfo();
-    if (device && !device.ipAddress) {
-      const error = 'Connect to Wi-Fi or turn on a hotspot, then try again.';
-      this.emitter.emit('hostStatusChanged', { status: 'error', error });
-      throw new Error(error);
-    }
-
     const info: HostInfo = {
-      deviceName: device?.deviceName ?? 'This device',
-      ipAddress: device?.ipAddress ?? '192.168.1.24',
+      deviceName: 'This device',
+      ipAddress: '192.168.1.24',
       port: DEFAULT_PORT,
       roomId: generateRoomId(),
     };
