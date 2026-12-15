@@ -9,6 +9,7 @@ import com.facebook.react.ReactNativeHost
 import com.facebook.react.ReactPackage
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.defaults.DefaultReactNativeHost
+import com.linklocal.app.bridge.LinkLocalPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -16,8 +17,8 @@ class MainApplication : Application(), ReactApplication {
       object : DefaultReactNativeHost(this) {
         override fun getPackages(): List<ReactPackage> =
             PackageList(this).packages.apply {
-              // Packages that cannot be autolinked yet can be added manually here, for example:
-              // add(MyReactNativePackage())
+              // Our own native code (not an npm library), so it is added by hand.
+              add(LinkLocalPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

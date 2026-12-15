@@ -6,6 +6,7 @@ import type {
 } from '../../types/session';
 import { TypedEmitter } from '../../utils/TypedEmitter';
 import { generateRoomId } from '../../utils/roomId';
+import { LinkLocalNative } from './nativeModule';
 import type {
   LinkLocalEventName,
   LinkLocalEvents,
@@ -48,9 +49,18 @@ export class MockLinkLocalService implements LinkLocalService {
   async startLocalServer(): Promise<HostInfo> {
     this.emitter.emit('hostStatusChanged', { status: 'starting' });
     await this.wait(600);
+
+    // Real device name and IP from Kotlin (Stage 1); the rest is still simulated.
+    const device = await LinkLocalNative?.getDeviceInfo();
+    if (device && !device.ipAddress) {
+      const error = 'Connect to Wi-Fi or turn on a hotspot, then try again.';
+      this.emitter.emit('hostStatusChanged', { status: 'error', error });
+      throw new Error(error);
+    }
+
     const info: HostInfo = {
-      deviceName: 'This device',
-      ipAddress: '192.168.1.24',
+      deviceName: device?.deviceName ?? 'This device',
+      ipAddress: device?.ipAddress ?? '192.168.1.24',
       port: DEFAULT_PORT,
       roomId: generateRoomId(),
     };
