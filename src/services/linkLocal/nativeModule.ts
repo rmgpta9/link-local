@@ -21,6 +21,8 @@ export interface LinkLocalNativeModule {
   rejectConnection(peerId: string): Promise<void>;
 
   // Client
+  startDiscovery(): Promise<void>;
+  stopDiscovery(): Promise<void>;
   connectToHost(ipAddress: string, port: number, roomId: string): Promise<void>;
 
   // Both
@@ -31,6 +33,10 @@ export interface LinkLocalNativeModule {
 export const NATIVE_EVENTS = [
   'connectionRequest',
   'connectionStatusChanged',
+  'hostFound',
+  'hostLost',
+  'discoveryStatusChanged',
+  'error',
 ] as const;
 
 /** undefined when the native module isn't available (e.g. in Jest tests). */

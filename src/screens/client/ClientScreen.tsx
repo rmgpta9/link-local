@@ -49,6 +49,13 @@ export function ClientScreen({ navigation }: RootScreenProps<'Client'>) {
     [navigation, actions],
   );
 
+  // Start searching as soon as the screen opens (leaveMode stops it on exit).
+  useEffect(() => {
+    actions.startSearching();
+    // Run once on open only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Clear the selection if that host is no longer on the list.
   useEffect(() => {
     if (selected && !discoveredHosts.some(h => h.id === selected.id)) {

@@ -7,6 +7,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableMap
+import com.linklocal.app.discovery.NsdHelper
 import com.linklocal.app.network.NetworkUtils
 import com.linklocal.app.signaling.RoomId
 import com.linklocal.app.signaling.SignalingClient
@@ -23,6 +24,10 @@ import org.json.JSONObject
  * Events sent (names and payloads match src/services/linkLocal/types.ts):
  *   connectionRequest        { peer: { peerId, deviceName } }              host only
  *   connectionStatusChanged  { status, peer?: { peerId, deviceName }, reason? }
+ *   hostFound                { host: { id, deviceName, ipAddress, port, roomId } }  client only
+ *   hostLost                 { id }                                                 client only
+ *   discoveryStatusChanged   { status: "error", error }                             client only
+ *   error                    { code, message }
  */
 class LinkLocalModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -31,6 +36,7 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
 
   private val server = SignalingServer(deviceName, ServerEvents())
   private val client = SignalingClient(deviceName, ClientEvents())
+  private val nsd = NsdHelper(reactContext, DiscoveryEvents())
 
   override fun getName(): String = NAME
 
@@ -62,6 +68,7 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
       promise.reject("E_SERVER_START", "Could not start the server on port $PORT: ${e.message}", e)
       return
     }
+    nsd.register(PORT, roomId, deviceName) // let nearby clients find this host
     val info = Arguments.createMap()
     info.putString("deviceName", deviceName)
     info.putString("ipAddress", ip)
@@ -72,6 +79,7 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun stopLocalServer(promise: Promise) {
+    nsd.unregister()
     server.stop()
     promise.resolve(null)
   }
@@ -89,6 +97,19 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
   }
 
   // ---------------------------------------------------------------- Client
+
+  /** Starts searching; each host found arrives as a hostFound event. */
+  @ReactMethod
+  fun startDiscovery(promise: Promise) {
+    nsd.startDiscovery()
+    promise.resolve(null)
+  }
+
+  @ReactMethod
+  fun stopDiscovery(promise: Promise) {
+    nsd.stopDiscovery()
+    promise.resolve(null)
+  }
 
   /** Starts connecting; progress arrives as connectionStatusChanged events. */
   @ReactMethod
@@ -109,6 +130,7 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
 
   /** Called when the app is closing or reloading: release the port and sockets. */
   override fun invalidate() {
+    nsd.release()
     client.disconnect(notify = false)
     server.stop()
     super.invalidate()
@@ -162,6 +184,49 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
 
     override fun onMessage(message: JSONObject) {
       // Call messages are handled in Stage 5.
+    }
+  }
+
+  /** What NSD discovery reports, turned into events for JS. */
+  private inner class DiscoveryEvents : NsdHelper.Listener {
+    override fun onHostFound(
+        id: String,
+        deviceName: String,
+        ipAddress: String,
+        port: Int,
+        roomId: String
+    ) {
+      val host =
+          Arguments.createMap().apply {
+            putString("id", id)
+            putString("deviceName", deviceName)
+            putString("ipAddress", ipAddress)
+            putInt("port", port)
+            putString("roomId", roomId)
+          }
+      emit("hostFound", Arguments.createMap().apply { putMap("host", host) })
+    }
+
+    override fun onHostLost(id: String) {
+      emit("hostLost", Arguments.createMap().apply { putString("id", id) })
+    }
+
+    override fun onDiscoveryError(message: String) {
+      emit(
+          "discoveryStatusChanged",
+          Arguments.createMap().apply {
+            putString("status", "error")
+            putString("error", message)
+          })
+    }
+
+    override fun onRegistrationError(message: String) {
+      emit(
+          "error",
+          Arguments.createMap().apply {
+            putString("code", "E_NSD_REGISTER")
+            putString("message", message)
+          })
     }
   }
 

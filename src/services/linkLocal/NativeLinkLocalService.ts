@@ -7,8 +7,9 @@ import type { LinkLocalEvents } from './types';
 /**
  * Uses the Kotlin module for what is built so far, and the simulation for the rest.
  *
- *   Real (Kotlin):  hosting, join requests, accept/reject, connect, disconnect, reconnect
- *   Simulated:      host discovery (Stage 3) and video calls (Stages 4–5)
+ *   Real (Kotlin):  hosting, host discovery (NSD), join requests, accept/reject,
+ *                   connect, disconnect, reconnect
+ *   Simulated:      video calls (Stages 4–5)
  *
  * As each stage lands, more methods move here from the mock.
  */
@@ -55,6 +56,16 @@ export class NativeLinkLocalService extends MockLinkLocalService {
   }
 
   // ---------- Client ----------
+
+  async startDiscovery(): Promise<void> {
+    await this.native.startDiscovery();
+    this.emitter.emit('discoveryStatusChanged', { status: 'searching' });
+  }
+
+  async stopDiscovery(): Promise<void> {
+    await this.native.stopDiscovery();
+    this.emitter.emit('discoveryStatusChanged', { status: 'idle' });
+  }
 
   connectToHost(target: ManualHostInput): Promise<void> {
     return this.native.connectToHost(
