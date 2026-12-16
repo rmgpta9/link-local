@@ -1,7 +1,9 @@
 package com.linklocal.app.webrtc
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import com.linklocal.app.signaling.Messages
@@ -34,6 +36,7 @@ import org.webrtc.VideoTrack
  *
  * Statuses sent to JS (same names as CallStatus in src/types/session.ts):
  *   idle → outgoing | incoming → connecting → active → ended → idle
+ *   active ⇄ reconnecting  (brief network drop; ended if not back within 15 s)
  *
  * THREADING: socket messages, WebRTC callbacks and button taps all arrive on different
  * threads. Every one of them is handed to [executor], a single thread, so call steps run
@@ -60,6 +63,7 @@ class CallManager(
   private var peerConnection: PeerConnection? = null
   private var remoteVideoTrack: VideoTrack? = null
   private var ringTimeout: ScheduledFuture<*>? = null
+  private var dropTimeout: ScheduledFuture<*>? = null
 
   // ICE candidates can arrive before the offer/answer; WebRTC only accepts them
   // after the remote description is set, so early ones wait here.
@@ -114,6 +118,11 @@ class CallManager(
   fun onSignalingLost() = executor.execute {
     if (status != "idle") finish("Lost connection to the other phone")
   }
+
+  /** App went to the background / came back (from the bridge module's lifecycle events). */
+  fun onAppBackground() = executor.execute { webRtc.pauseCameraForBackground() }
+
+  fun onAppForeground() = executor.execute { webRtc.resumeCameraFromBackground() }
 
   /** The app is closing: end any call and stop the thread. */
   fun release() {
@@ -224,15 +233,35 @@ class CallManager(
         override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
           executor.execute {
             when (newState) {
-              PeerConnection.PeerConnectionState.CONNECTED ->
-                  if (status == "connecting") setStatus("active")
+              PeerConnection.PeerConnectionState.CONNECTED -> {
+                dropTimeout?.cancel(false) // back after a drop
+                dropTimeout = null
+                if (status == "connecting" || status == "reconnecting") setStatus("active")
+              }
+              // A brief drop (Wi-Fi hiccup, walking out of range). WebRTC keeps
+              // retrying by itself; we give it 15 s before ending the call.
+              PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                if (status == "active") {
+                  setStatus("reconnecting")
+                  dropTimeout =
+                      executor.schedule(
+                          {
+                            if (status == "reconnecting") {
+                              sendMessage(Messages.simple(Messages.END_CALL))
+                              finish("Lost connection to the other phone")
+                            }
+                          },
+                          DROP_GRACE_SECONDS,
+                          TimeUnit.SECONDS)
+                }
+              }
               PeerConnection.PeerConnectionState.FAILED -> {
                 if (status != "idle") {
                   sendMessage(Messages.simple(Messages.END_CALL))
                   finish("Could not connect the video to the other phone")
                 }
               }
-              else -> {} // DISCONNECTED (brief drop) is handled in Stage 6
+              else -> {}
             }
           }
         }
@@ -279,6 +308,8 @@ class CallManager(
   private fun finish(reason: String?) {
     ringTimeout?.cancel(false)
     ringTimeout = null
+    dropTimeout?.cancel(false)
+    dropTimeout = null
     remoteVideoTrack?.removeSink(webRtc.remoteSink)
     remoteVideoTrack = null
     peerConnection?.dispose() // closes the connection and frees its memory
@@ -302,9 +333,72 @@ class CallManager(
 
   // ---------------------------------------------------------------- Audio routing
 
+  // Audio focus: only one app "owns" audio at a time. We ask for it during a call.
+  // If another app or a phone call takes it, we mute our mic until it's given back.
+  private var focusRequest: AudioFocusRequest? = null
+  private var mutedByInterruption = false
+
+  private val focusListener =
+      AudioManager.OnAudioFocusChangeListener { change ->
+        executor.execute { onAudioFocusChange(change) }
+      }
+
+  private fun onAudioFocusChange(change: Int) {
+    if (status == "idle") return
+    when (change) {
+      AudioManager.AUDIOFOCUS_LOSS,
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+        if (webRtc.mediaState.microphoneEnabled) {
+          webRtc.setMicrophoneEnabled(false)
+          mutedByInterruption = true
+          listener.onMediaStateChanged()
+        }
+      }
+      AudioManager.AUDIOFOCUS_GAIN -> {
+        if (mutedByInterruption) {
+          webRtc.setMicrophoneEnabled(true)
+          mutedByInterruption = false
+          listener.onMediaStateChanged()
+        }
+      }
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun requestAudioFocus() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val request =
+          AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+              .setAudioAttributes(
+                  AudioAttributes.Builder()
+                      .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                      .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                      .build())
+              .setOnAudioFocusChangeListener(focusListener)
+              .build()
+      focusRequest = request
+      audioManager.requestAudioFocus(request)
+    } else {
+      audioManager.requestAudioFocus(
+          focusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN)
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun abandonAudioFocus() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+      focusRequest = null
+    } else {
+      audioManager.abandonAudioFocus(focusListener)
+    }
+    mutedByInterruption = false
+  }
+
   /** Call mode (echo cancellation) and loudspeaker, like a video call app. */
   @Suppress("DEPRECATION")
   private fun startCallAudio() {
+    requestAudioFocus()
     audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       audioManager.availableCommunicationDevices
@@ -323,6 +417,7 @@ class CallManager(
       audioManager.isSpeakerphoneOn = false
     }
     audioManager.mode = AudioManager.MODE_NORMAL
+    abandonAudioFocus()
   }
 
   // ---------------------------------------------------------------- Helpers
@@ -356,6 +451,7 @@ class CallManager(
 
   companion object {
     private const val RING_TIMEOUT_SECONDS = 30L
+    private const val DROP_GRACE_SECONDS = 15L
     /** Placeholder passed to "set" callbacks, which have no description of their own. */
     private val EMPTY = SessionDescription(SessionDescription.Type.OFFER, "")
   }

@@ -60,7 +60,13 @@ class SignalingClient(private val deviceName: String, private val listener: List
     if (notify && hadTarget) listener.onStatus("disconnected", null, null)
   }
 
-  /** Sends a message to the host (used by later stages). */
+  /** The app is closing: disconnect and stop the reconnect timer thread for good. */
+  fun release() {
+    disconnect(notify = false)
+    scheduler.shutdownNow()
+  }
+
+  /** Sends a message to the host (call messages). */
   @Synchronized
   fun send(message: JSONObject) {
     connection?.send(message)

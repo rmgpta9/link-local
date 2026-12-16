@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -37,7 +38,7 @@ import org.json.JSONObject
  *   callStatusChanged        { status, reason? }   idle|outgoing|incoming|connecting|active|ended
  */
 class LinkLocalModule(reactContext: ReactApplicationContext) :
-    ReactContextBaseJavaModule(reactContext) {
+    ReactContextBaseJavaModule(reactContext), LifecycleEventListener {
 
   private val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}"
 
@@ -57,7 +58,20 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
           },
           listener = CallEvents())
 
+  init {
+    // Tells us when the app goes to the background or comes back (onHostPause / onHostResume).
+    reactContext.addLifecycleEventListener(this)
+  }
+
   override fun getName(): String = NAME
+
+  // ---------------------------------------------------------------- App lifecycle
+
+  override fun onHostPause() = calls.onAppBackground()
+
+  override fun onHostResume() = calls.onAppForeground()
+
+  override fun onHostDestroy() {}
 
   // ---------------------------------------------------------------- Info
 
@@ -231,9 +245,10 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
 
   /** Called when the app is closing or reloading: release the port and sockets. */
   override fun invalidate() {
+    reactApplicationContext.removeLifecycleEventListener(this)
     calls.release()
     nsd.release()
-    client.disconnect(notify = false)
+    client.release()
     server.stop()
     super.invalidate()
   }
@@ -279,9 +294,12 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
   /** What the client reports, turned into events for JS. */
   private inner class ClientEvents : SignalingClient.Listener {
     override fun onStatus(status: String, hostName: String?, reason: String?) {
-      // While "reconnecting" the call keeps going: the video flows phone to phone,
-      // not through this TCP connection. Only a final disconnect ends it.
-      if (status == "disconnected" || status == "failed") calls.onSignalingLost()
+      // Losing the host ends the call, same as on the host's side. (Short Wi-Fi blips
+      // don't get here: TCP waits 10 s, and the call has its own 15 s grace.)
+      // The client then reconnects to the room by itself, so a new call can be made.
+      if (status == "reconnecting" || status == "disconnected" || status == "failed") {
+        calls.onSignalingLost()
+      }
       val peer = hostName?.let { peerMap(it, it) }
       emitStatus(status, peer, reason)
     }

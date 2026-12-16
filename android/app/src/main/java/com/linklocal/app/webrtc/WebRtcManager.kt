@@ -59,6 +59,7 @@ class WebRtcManager private constructor(private val context: Context) {
   private var cameraEnabled = true
   private var microphoneEnabled = true
   private var usingFrontCamera = true
+  private var pausedInBackground = false
 
   val mediaState: MediaState
     @Synchronized get() = MediaState(microphoneEnabled, cameraEnabled, usingFrontCamera)
@@ -128,6 +129,7 @@ class WebRtcManager private constructor(private val context: Context) {
     cameraEnabled = true
     microphoneEnabled = true
     usingFrontCamera = true
+    pausedInBackground = false
   }
 
   /** Camera off: stops the camera itself (privacy light goes off) and sends no video. */
@@ -140,6 +142,30 @@ class WebRtcManager private constructor(private val context: Context) {
     if (enabled) currentCapturer.startCapture(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FPS)
     else currentCapturer.stopCapture()
     cameraEnabled = enabled
+  }
+
+  /**
+   * App went to the background: Android doesn't let background apps use the camera,
+   * so stop it ourselves (the other phone sees black). Doesn't change the user's
+   * Camera On/Off choice.
+   */
+  @Synchronized
+  fun pauseCameraForBackground() {
+    val currentCapturer = capturer ?: return
+    if (!cameraEnabled || pausedInBackground) return
+    videoTrack?.setEnabled(false)
+    currentCapturer.stopCapture()
+    pausedInBackground = true
+  }
+
+  /** App is back on screen: restart the camera if we paused it. */
+  @Synchronized
+  fun resumeCameraFromBackground() {
+    val currentCapturer = capturer ?: return
+    if (!pausedInBackground) return
+    pausedInBackground = false
+    currentCapturer.startCapture(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FPS)
+    videoTrack?.setEnabled(true)
   }
 
   /** Mute: the microphone track sends silence. */

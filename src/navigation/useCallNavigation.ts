@@ -38,6 +38,7 @@ export function useCallNavigation(): void {
         break;
       case 'connecting':
       case 'active':
+      case 'reconnecting':
         if (current === 'IncomingCall' || current === 'OutgoingCall') {
           navigationRef.dispatch(StackActions.replace('Call'));
         } else if (current !== 'Call') {

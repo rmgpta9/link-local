@@ -32,6 +32,7 @@ export type CallStatus =
   | 'incoming' // host is being rung
   | 'connecting' // accepted, WebRTC is negotiating
   | 'active'
+  | 'reconnecting' // brief network drop during a call; ends after 15 s
   | 'ended';
 
 /** Connection details the Host advertises (shown on screen and over NSD). */

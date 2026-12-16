@@ -15,7 +15,9 @@ export function CallScreen() {
   const { state, actions, usesRealCamera } = useSession();
   const { media, callStatus } = state;
   const isActive = callStatus === 'active';
-  const timer = useCallTimer(isActive);
+  const isReconnecting = callStatus === 'reconnecting';
+  // Keeps counting through a brief drop.
+  const timer = useCallTimer(isActive || isReconnecting);
 
   // The call must be ended with the End button so everything is released.
   useBlockHardwareBack();
@@ -23,14 +25,20 @@ export function CallScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.remoteVideo}>
-        {usesRealCamera && isActive ? (
+        {usesRealCamera && (isActive || isReconnecting) ? (
           <VideoView stream="remote" style={StyleSheet.absoluteFill} />
         ) : (
           <Text style={styles.videoText}>
             {state.peer?.deviceName ?? 'Remote'} video
           </Text>
         )}
-        <Text style={styles.status}>{isActive ? timer : 'Connecting...'}</Text>
+        <Text style={styles.status}>
+          {isActive
+            ? timer
+            : isReconnecting
+            ? `Reconnecting... ${timer}`
+            : 'Connecting...'}
+        </Text>
 
         <View style={styles.localVideo}>
           {media.cameraEnabled && usesRealCamera ? (
