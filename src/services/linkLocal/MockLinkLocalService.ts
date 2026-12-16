@@ -29,8 +29,7 @@ export class MockLinkLocalService implements LinkLocalService {
   readonly isMock = true;
   readonly usesRealCamera: boolean = false;
 
-  // protected: NativeLinkLocalService extends this class and emits on the same emitter.
-  protected emitter = new TypedEmitter<LinkLocalEvents>();
+  private emitter = new TypedEmitter<LinkLocalEvents>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private media: MediaState = {
     microphoneEnabled: true,

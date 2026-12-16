@@ -3,7 +3,7 @@ import { StyleSheet, Text } from 'react-native';
 import { useSession } from '../context/SessionContext';
 import { colors } from '../theme';
 
-/** Shown while the screens are driven by the simulated service. */
+/** Shown only when the Kotlin module is missing (e.g. in Jest tests). */
 export function DemoModeBanner() {
   const { isDemoMode } = useSession();
   if (!isDemoMode) {
@@ -11,7 +11,7 @@ export function DemoModeBanner() {
   }
   return (
     <Text style={styles.text}>
-      Demo mode: the call to the other phone is still simulated.
+      Demo mode: everything on this screen is simulated.
     </Text>
   );
 }

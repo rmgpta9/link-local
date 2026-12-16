@@ -25,9 +25,13 @@ export interface LinkLocalNativeModule {
   stopDiscovery(): Promise<void>;
   connectToHost(ipAddress: string, port: number, roomId: string): Promise<void>;
 
-  // Camera and microphone
-  startLocalMedia(): Promise<MediaState>;
-  stopLocalMedia(): Promise<void>;
+  // Calls
+  startVideoCall(): Promise<void>;
+  acceptCall(): Promise<void>;
+  rejectCall(): Promise<void>;
+  endCall(): Promise<void>;
+
+  // Camera and microphone (during a call)
   toggleCamera(): Promise<MediaState>;
   toggleMicrophone(): Promise<MediaState>;
   switchCamera(): Promise<MediaState>;
@@ -45,6 +49,7 @@ export const NATIVE_EVENTS = [
   'discoveryStatusChanged',
   'error',
   'mediaStateChanged',
+  'callStatusChanged',
 ] as const;
 
 /** undefined when the native module isn't available (e.g. in Jest tests). */

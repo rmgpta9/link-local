@@ -15,6 +15,7 @@ import com.linklocal.app.network.NetworkUtils
 import com.linklocal.app.signaling.RoomId
 import com.linklocal.app.signaling.SignalingClient
 import com.linklocal.app.signaling.SignalingServer
+import com.linklocal.app.webrtc.CallManager
 import com.linklocal.app.webrtc.WebRtcManager
 import org.json.JSONObject
 
@@ -33,6 +34,7 @@ import org.json.JSONObject
  *   discoveryStatusChanged   { status: "error", error }                             client only
  *   error                    { code, message }
  *   mediaStateChanged        { microphoneEnabled, cameraEnabled, usingFrontCamera }
+ *   callStatusChanged        { status, reason? }   idle|outgoing|incoming|connecting|active|ended
  */
 class LinkLocalModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -43,6 +45,17 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
   private val client = SignalingClient(deviceName, ClientEvents())
   private val nsd = NsdHelper(reactContext, DiscoveryEvents())
   private val webRtc = WebRtcManager.getInstance(reactContext)
+
+  // Call messages go over whichever connection this phone has: the server (host)
+  // or the client connection (client).
+  private val calls =
+      CallManager(
+          reactContext,
+          webRtc,
+          sendMessage = { message ->
+            if (server.isRunning) server.send(message) else client.send(message)
+          },
+          listener = CallEvents())
 
   override fun getName(): String = NAME
 
@@ -124,31 +137,46 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
     promise.resolve(null)
   }
 
-  // ---------------------------------------------------------------- Camera and microphone
+  // ---------------------------------------------------------------- Calls
 
-  /** Opens the camera and mic (needs both permissions). Resolves with the media state. */
+  /** Rings the other phone. Progress arrives as callStatusChanged events. */
   @ReactMethod
-  fun startLocalMedia(promise: Promise) {
-    if (!hasPermission(Manifest.permission.CAMERA) ||
-        !hasPermission(Manifest.permission.RECORD_AUDIO)) {
-      promise.reject("E_PERMISSION", "Camera and microphone permission are needed for video calls.")
-      return
-    }
-    try {
-      webRtc.startLocalMedia()
-      emitMediaState()
-      promise.resolve(mediaStateMap())
-    } catch (e: Exception) {
-      webRtc.stopLocalMedia()
-      promise.reject("E_MEDIA", "Could not start the camera: ${e.message}", e)
-    }
-  }
-
-  @ReactMethod
-  fun stopLocalMedia(promise: Promise) {
-    webRtc.stopLocalMedia()
+  fun startVideoCall(promise: Promise) {
+    if (!checkCallPermissions(promise)) return
+    calls.startCall()
     promise.resolve(null)
   }
+
+  @ReactMethod
+  fun acceptCall(promise: Promise) {
+    if (!checkCallPermissions(promise)) return
+    calls.acceptCall()
+    promise.resolve(null)
+  }
+
+  @ReactMethod
+  fun rejectCall(promise: Promise) {
+    calls.rejectCall()
+    promise.resolve(null)
+  }
+
+  @ReactMethod
+  fun endCall(promise: Promise) {
+    calls.endCall()
+    promise.resolve(null)
+  }
+
+  /** JS asks first (the popup); this is a final check so the camera never opens without it. */
+  private fun checkCallPermissions(promise: Promise): Boolean {
+    val granted =
+        hasPermission(Manifest.permission.CAMERA) && hasPermission(Manifest.permission.RECORD_AUDIO)
+    if (!granted) {
+      promise.reject("E_PERMISSION", "Camera and microphone permission are needed for video calls.")
+    }
+    return granted
+  }
+
+  // ---------------------------------------------------------------- Camera and microphone
 
   @ReactMethod
   fun toggleCamera(promise: Promise) {
@@ -203,7 +231,7 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
 
   /** Called when the app is closing or reloading: release the port and sockets. */
   override fun invalidate() {
-    webRtc.stopLocalMedia()
+    calls.release()
     nsd.release()
     client.disconnect(notify = false)
     server.stop()
@@ -241,24 +269,38 @@ class LinkLocalModule(reactContext: ReactApplicationContext) :
     }
 
     override fun onPeerDisconnected(reason: String) {
+      calls.onSignalingLost()
       emitStatus("disconnected", reason = reason)
     }
 
-    override fun onMessage(message: JSONObject) {
-      // Call messages are handled in Stage 5.
-    }
+    override fun onMessage(message: JSONObject) = calls.onMessage(message)
   }
 
   /** What the client reports, turned into events for JS. */
   private inner class ClientEvents : SignalingClient.Listener {
     override fun onStatus(status: String, hostName: String?, reason: String?) {
+      // While "reconnecting" the call keeps going: the video flows phone to phone,
+      // not through this TCP connection. Only a final disconnect ends it.
+      if (status == "disconnected" || status == "failed") calls.onSignalingLost()
       val peer = hostName?.let { peerMap(it, it) }
       emitStatus(status, peer, reason)
     }
 
-    override fun onMessage(message: JSONObject) {
-      // Call messages are handled in Stage 5.
+    override fun onMessage(message: JSONObject) = calls.onMessage(message)
+  }
+
+  /** What the call manager reports, turned into events for JS. */
+  private inner class CallEvents : CallManager.Listener {
+    override fun onCallStatus(status: String, reason: String?) {
+      emit(
+          "callStatusChanged",
+          Arguments.createMap().apply {
+            putString("status", status)
+            if (reason != null) putString("reason", reason)
+          })
     }
+
+    override fun onMediaStateChanged() = emitMediaState()
   }
 
   /** What NSD discovery reports, turned into events for JS. */

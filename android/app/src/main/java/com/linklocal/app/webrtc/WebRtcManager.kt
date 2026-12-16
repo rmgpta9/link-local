@@ -11,6 +11,7 @@ import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
 import org.webrtc.MediaConstraints
+import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
@@ -18,7 +19,7 @@ import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 
 /**
- * Owns everything WebRTC: the camera, the microphone, and (in Stage 5) the peer connection.
+ * Owns everything WebRTC: the camera, the microphone, and creating the peer connection.
  *
  * Key WebRTC words:
  *  - Capturer: reads frames from the camera.
@@ -134,9 +135,10 @@ class WebRtcManager private constructor(private val context: Context) {
   fun setCameraEnabled(enabled: Boolean) {
     val currentCapturer = capturer ?: return
     if (enabled == cameraEnabled) return
+    // A disabled track turns frames black, so the other phone sees black, not a frozen picture.
+    videoTrack?.setEnabled(enabled)
     if (enabled) currentCapturer.startCapture(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FPS)
     else currentCapturer.stopCapture()
-    videoTrack?.setEnabled(enabled)
     cameraEnabled = enabled
   }
 
@@ -161,6 +163,27 @@ class WebRtcManager private constructor(private val context: Context) {
             onDone(mediaState)
           }
         })
+  }
+
+  /**
+   * Creates the connection to the other phone and adds our camera and mic tracks to it.
+   *
+   * No ICE servers (no STUN, no TURN): WebRTC then only offers "host" candidates,
+   * the phone's own local IP addresses, so media goes directly over the Wi-Fi / hotspot
+   * and never through the internet.
+   */
+  @Synchronized
+  fun createPeerConnection(observer: PeerConnection.Observer): PeerConnection {
+    val config =
+        PeerConnection.RTCConfiguration(emptyList()).apply {
+          sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN // the modern standard
+        }
+    val peerConnection =
+        factory.createPeerConnection(config, observer)
+            ?: throw IllegalStateException("Could not create the peer connection")
+    audioTrack?.let { peerConnection.addTrack(it, listOf(STREAM_ID)) }
+    videoTrack?.let { peerConnection.addTrack(it, listOf(STREAM_ID)) }
+    return peerConnection
   }
 
   private fun createFactory(): PeerConnectionFactory {
@@ -190,6 +213,7 @@ class WebRtcManager private constructor(private val context: Context) {
     private const val VIDEO_WIDTH = 640
     private const val VIDEO_HEIGHT = 480
     private const val VIDEO_FPS = 30
+    private const val STREAM_ID = "local"
 
     @Volatile private var instance: WebRtcManager? = null
 

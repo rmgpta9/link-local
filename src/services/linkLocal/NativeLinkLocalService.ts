@@ -1,23 +1,24 @@
 import { DeviceEventEmitter } from 'react-native';
 import type { HostInfo, ManualHostInput } from '../../types/session';
-import { MockLinkLocalService } from './MockLinkLocalService';
+import { TypedEmitter } from '../../utils/TypedEmitter';
 import { LinkLocalNativeModule, NATIVE_EVENTS } from './nativeModule';
-import type { LinkLocalEvents } from './types';
+import type {
+  LinkLocalEventName,
+  LinkLocalEvents,
+  LinkLocalService,
+} from './types';
 
 /**
- * Uses the Kotlin module for what is built so far, and the simulation for the rest.
- *
- *   Real (Kotlin):  hosting, host discovery (NSD), join requests, accept/reject,
- *                   connect, disconnect, reconnect, camera + microphone
- *   Simulated:      the call itself between the two phones (Stage 5)
- *
- * As each stage lands, more methods move here from the mock.
+ * The real service: every method calls the Kotlin module, and every Kotlin event
+ * is passed on to the app. Nothing is simulated.
  */
-export class NativeLinkLocalService extends MockLinkLocalService {
+export class NativeLinkLocalService implements LinkLocalService {
+  readonly isMock = false;
   readonly usesRealCamera = true;
 
+  private emitter = new TypedEmitter<LinkLocalEvents>();
+
   constructor(private readonly native: LinkLocalNativeModule) {
-    super();
     // Forward Kotlin events to the app. Subscribed once, for the app's lifetime
     // (this service is a single shared instance), so listeners are never duplicated.
     NATIVE_EVENTS.forEach(name => {
@@ -25,23 +26,13 @@ export class NativeLinkLocalService extends MockLinkLocalService {
         this.emitter.emit(name, payload as LinkLocalEvents[typeof name]),
       );
     });
-
-    // Whenever a call is over (ended, rejected, or the connection dropped),
-    // release the camera and microphone. One rule, so no path can leak them.
-    this.emitter.on('callStatusChanged', ({ status }) => {
-      if (status === 'idle' || status === 'ended') {
-        this.releaseMedia();
-      }
-    });
-    this.emitter.on('connectionStatusChanged', ({ status }) => {
-      if (status === 'disconnected' || status === 'failed') {
-        this.releaseMedia();
-      }
-    });
   }
 
-  private releaseMedia(): void {
-    this.native.stopLocalMedia().catch(() => undefined);
+  addListener<K extends LinkLocalEventName>(
+    event: K,
+    handler: (payload: LinkLocalEvents[K]) => void,
+  ): () => void {
+    return this.emitter.on(event, handler);
   }
 
   // ---------- Host ----------
@@ -62,7 +53,6 @@ export class NativeLinkLocalService extends MockLinkLocalService {
   async stopLocalServer(): Promise<void> {
     this.emitter.emit('hostStatusChanged', { status: 'stopping' });
     await this.native.stopLocalServer();
-    this.emitter.emit('callStatusChanged', { status: 'idle' });
     this.emitter.emit('hostStatusChanged', { status: 'idle' });
   }
 
@@ -96,27 +86,31 @@ export class NativeLinkLocalService extends MockLinkLocalService {
 
   // ---------- Both ----------
 
-  async disconnect(): Promise<void> {
-    this.emitter.emit('callStatusChanged', { status: 'idle' });
-    await this.native.disconnect();
+  disconnect(): Promise<void> {
+    return this.native.disconnect(); // Kotlin also ends any call
   }
 
   // ---------- Calling ----------
-  // The camera and mic are real (Stage 4). Ringing and the connection to the
-  // other phone are still simulated by the parent class until Stage 5.
+  // Kotlin sends callStatusChanged and mediaStateChanged as the call progresses.
 
-  async startVideoCall(): Promise<void> {
-    await this.native.startLocalMedia();
-    await super.startVideoCall();
+  startVideoCall(): Promise<void> {
+    return this.native.startVideoCall();
   }
 
-  async acceptCall(): Promise<void> {
-    await this.native.startLocalMedia();
-    await super.acceptCall();
+  acceptCall(): Promise<void> {
+    return this.native.acceptCall();
+  }
+
+  rejectCall(): Promise<void> {
+    return this.native.rejectCall();
+  }
+
+  endCall(): Promise<void> {
+    return this.native.endCall();
   }
 
   async toggleCamera(): Promise<void> {
-    await this.native.toggleCamera(); // Kotlin emits mediaStateChanged
+    await this.native.toggleCamera();
   }
 
   async toggleMicrophone(): Promise<void> {

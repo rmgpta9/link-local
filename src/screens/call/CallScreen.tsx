@@ -9,7 +9,7 @@ import { colors } from '../../theme';
 
 /**
  * Remote video fills the screen, local preview sits in the corner.
- * The local preview is the real camera; the remote box is a placeholder until Stage 5.
+ * Both are native video views (VideoView) drawing the WebRTC streams.
  */
 export function CallScreen() {
   const { state, actions, usesRealCamera } = useSession();
@@ -23,9 +23,13 @@ export function CallScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.remoteVideo}>
-        <Text style={styles.videoText}>
-          {state.peer?.deviceName ?? 'Remote'} video
-        </Text>
+        {usesRealCamera && isActive ? (
+          <VideoView stream="remote" style={StyleSheet.absoluteFill} />
+        ) : (
+          <Text style={styles.videoText}>
+            {state.peer?.deviceName ?? 'Remote'} video
+          </Text>
+        )}
         <Text style={styles.status}>{isActive ? timer : 'Connecting...'}</Text>
 
         <View style={styles.localVideo}>
@@ -98,7 +102,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   videoText: { color: colors.onCall, fontSize: 14 },
-  status: { color: '#BBBBBB', fontSize: 14, marginTop: 4 },
+  // Drawn over the bottom of the video, so it stays readable.
+  status: {
+    position: 'absolute',
+    bottom: 12,
+    color: colors.onCall,
+    fontSize: 14,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
   controls: { flexDirection: 'row', gap: 8, marginVertical: 12 },
   flex: { flex: 1 },
 });
