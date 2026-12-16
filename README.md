@@ -1,97 +1,152 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# LinkLocal
 
-# Getting Started
+Peer-to-peer video calling between two Android phones on the **same Wi-Fi or hotspot**, with
+**no internet, no cloud and no external server**. One phone hosts a room, the other finds it
+and joins, then they make a two-way audio/video call directly to each other.
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+Built with **React Native (TypeScript)** and a **native Android layer in Kotlin**
+(signaling server, discovery, WebRTC, camera and audio).
 
-## Step 1: Start Metro
+## Features
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+| | |
+|---|---|
+| **Host mode** | Starts a local TCP signaling server (port 8888), generates a 6-character room ID, shows the IP / port / room ID, advertises itself over NSD, and accepts or rejects join requests |
+| **Client mode** | Finds hosts automatically (NSD) or connects by typing the IP, port and room ID; reconnects by itself after a network drop |
+| **Calling** | Call request → accept / reject → WebRTC audio + video, direct phone-to-phone using **local host ICE candidates only** (no STUN / TURN) |
+| **Call controls** | Mute / unmute, camera on / off, front / rear switch, end call from either side |
+| **Lifecycle** | 15 s grace for brief call drops, signaling reconnect, camera paused in the background, mic muted during audio interruptions (e.g. a phone call), permission denial with a path to Settings, full resource release |
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+## Tech stack
 
-```sh
-# Using npm
-npm start
+- React Native 0.81.5 (New Architecture), React 19, TypeScript
+- React Navigation 7 (native stack)
+- Kotlin native module + native video view component
+- WebRTC: `io.getstream:stream-webrtc-android` 1.3.10
+- Android NSD (mDNS) for discovery, plain TCP sockets for signaling
 
-# OR using Yarn
-yarn start
+Full list with reasons: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture diagram, signaling sequence diagram, call state diagram, threading |
+| [docs/CONNECTION_AND_LIFECYCLE.md](docs/CONNECTION_AND_LIFECYCLE.md) | Discovery, joining, dead-connection detection, reconnect, call drops, background / foreground, audio focus, permissions, resource release |
+| [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | Known limitations and workarounds |
+| [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | Dependencies, platform APIs and permissions |
+
+### At a glance
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant H as Host
+  C->>H: join {roomId}
+  H-->>C: join_accepted
+  C->>H: call_request
+  H-->>C: call_accepted
+  C->>H: offer (SDP)
+  H-->>C: answer (SDP)
+  C-)H: ice candidates (both ways)
+  Note over C,H: audio + video flow directly phone ↔ phone
+  C->>H: end_call (either side)
 ```
 
-## Step 2: Build and run your app
+## Install the APK
 
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
+Download `LinkLocal.apk` from the submission and install it on both phones
+(allow "Install unknown apps" when asked). It runs on **Android 7.0 (API 24) or newer**
+and includes builds for ARM phones and x86_64 emulators.
 
-### Android
+## How to use
 
-```sh
-# Using npm
-npm run android
+1. Connect both phones to the **same Wi-Fi**, or turn on a hotspot on one phone and connect the other to it.
+2. **Phone A** → *Start as Host* → *Start Hosting*. It shows its IP address and room ID.
+3. **Phone B** → *Join as Client*. Phone A appears under *Available Hosts* within a few seconds → select it → *Connect*.
+   If it doesn't appear, use *Manual Connect* with Phone A's IP, port `8888` and room ID.
+4. **Phone A** → *Accept*.
+5. **Phone B** → *Join Video Call*, allow camera and microphone. **Phone A** → *Accept*, allow camera and microphone.
+6. Use *Mute*, *Camera Off*, *Switch* and *End Call* on either phone.
 
-# OR using Yarn
-yarn android
+## Build from source
+
+### Prerequisites
+
+- Node.js 20 or newer
+- JDK 17
+- Android Studio with Android SDK Platform 36, Build-Tools and NDK 27.1 (installed by the Gradle build if missing)
+- An Android phone with USB debugging, or an Android emulator
+
+Follow the official [React Native environment setup](https://reactnative.dev/docs/set-up-your-environment) (Android, "React Native CLI").
+
+### Run in development
+
+```bash
+npm install
+npm start            # Metro bundler (keep it running)
+npm run android      # builds and installs the debug app on the connected device(s)
 ```
 
-### iOS
+`npm run android` builds only for the connected device's CPU type (`--active-arch-only`), which keeps local builds fast.
 
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
+### Build the release APK
 
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
-
-```sh
-bundle install
+```bash
+cd android
+./gradlew assembleRelease "-PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64"
 ```
 
-Then, and every time you update your native dependencies, run:
+Output: `android/app/build/outputs/apk/release/app-release.apk`.
+(On Windows PowerShell use `.\gradlew.bat` and keep the quotes around the `-P` argument.)
 
-```sh
-bundle exec pod install
+### Checks
+
+```bash
+npx tsc --noEmit   # type check
+npm run lint       # ESLint
+npm test           # Jest unit tests (reducer, validation, app render)
 ```
 
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
+## Testing setups
 
-```sh
-# Using npm
-npm run ios
+| Setup | Works? |
+|---|---|
+| Two Android phones on the same Wi-Fi / hotspot | ✅ Everything, including NSD discovery and two-way video |
+| Phone as **host** + emulator as **client** (manual IP) | ✅ Signaling and call flow; two-way video depends on the emulator's network (it sits behind its own NAT) |
+| Emulator as host for a real phone | ❌ The phone cannot reach the emulator's private address |
 
-# OR using Yarn
-yarn ios
+## Project structure
+
+```
+src/
+  screens/         Home, host/, client/, call/ (Incoming, Outgoing, Call)
+  navigation/      Stack navigator; call screens follow the call status
+  context/         SessionContext (actions) + sessionReducer (state)
+  services/linkLocal/  Service contract, Kotlin-backed service, mock for tests
+  components/      Buttons, fields, banners, VideoView
+  utils/           Validation, permissions, labels, typed event emitter
+android/app/src/main/java/com/linklocal/app/
+  bridge/          LinkLocalModule (JS ↔ Kotlin), LinkLocalPackage
+  signaling/       TCP server, client, connection, message types, room ID
+  discovery/       NSD advertise / discover
+  webrtc/          WebRtcManager (camera, mic), CallManager (call + negotiation)
+  video/           Native video view (SurfaceViewRenderer)
+  network/         Local IP lookup
+docs/              Architecture, connection & lifecycle, limitations, dependencies
 ```
 
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
+## Troubleshooting
 
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
+| Problem | Fix |
+|---|---|
+| Host not listed in *Available Hosts* | The network may block multicast. Use *Manual Connect*, or a phone hotspot. |
+| Call stays on "Connecting…" then ends | The network blocks device-to-device traffic (client isolation). Use a home router or a hotspot. |
+| No camera / microphone | Allow both in Settings → Apps → LinkLocal → Permissions (the app offers a shortcut). |
+| Windows: native build fails with undefined `std::__ndk1` symbols | The Android SDK path contains a space (e.g. `C:\Users\First Last\...`). Create a link without spaces – `mklink /J C:\Android\Sdk "%LOCALAPPDATA%\Android\Sdk"` – set `sdk.dir=C\:\\Android\\Sdk` in `android/local.properties`, delete `android/app/.cxx` and `android/app/build`, and rebuild. |
 
-## Step 3: Modify your app
+## Known limitations
 
-Now that you have successfully run the app, let's make changes!
-
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
-
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
-
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
-
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+One client per host, same local network required, no foreground service (background audio
+stops after a while), no ICE restart on IP change, unencrypted (local-only) signaling while
+media is always encrypted. Details: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
